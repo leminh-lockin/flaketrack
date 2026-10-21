@@ -1,0 +1,4 @@
+# FlakeTrack Configuration
+
+# All configurable thresholds belong here.
+thresholds: {}
