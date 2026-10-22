@@ -284,11 +284,29 @@ class VideoSink:
         else:
             self.writer.write(frame)
 
+    def __enter__(self) -> "VideoSink":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is None:
+            self.close()
+        else:
+            self.abort()
+
     def close(self) -> None:
         if self.proc:
             self.proc.stdin.close()
             if self.proc.wait() != 0:
                 raise RuntimeError("ffmpeg encoding failed")
+        else:
+            self.writer.release()
+
+    def abort(self) -> None:
+        """Stop without finishing the file (generation failed part-way)."""
+        if self.proc:
+            self.proc.kill()
+            self.proc.stdin.close()
+            self.proc.wait()
         else:
             self.writer.release()
 
@@ -305,6 +323,10 @@ def interior_point(mask: np.ndarray) -> tuple[int, int]:
 def generate(out: Path, seed: int = 0, n_frames: int = 300, params: SynthParams | None = None) -> dict:
     p = params or SynthParams()
     p.n_frames = n_frames
+    if p.width % 2 or p.height % 2:
+        # H.264 yuv420p needs even sizes. Padding the video instead would make
+        # it a different size from gt_masks/ and silently skew evaluation.
+        raise ValueError(f"width and height must be even, got {p.width}x{p.height}")
     rng = np.random.default_rng(seed)
     out = Path(out)
     (out / "gt_masks").mkdir(parents=True, exist_ok=True)
@@ -318,57 +340,56 @@ def generate(out: Path, seed: int = 0, n_frames: int = 300, params: SynthParams 
     vig = vignette(p, rng)
     target_centre = target.verts.mean(0)
 
-    sink = VideoSink(out / "video.mp4", p.width, p.height, p.fps)
     rows, speeds, blurred = [], [], 0
     init_xy = None
     prev_m = None
-    for t in range(p.n_frames):
-        m = camera_matrix(p, cam_pos[t], cam_rot[t])
-        bg = cv2.warpAffine(world, m, (p.width, p.height), flags=cv2.INTER_LINEAR,
-                            borderMode=cv2.BORDER_REFLECT)
+    with VideoSink(out / "video.mp4", p.width, p.height, p.fps) as sink:
+        for t in range(p.n_frames):
+            m = camera_matrix(p, cam_pos[t], cam_rot[t])
+            bg = cv2.warpAffine(world, m, (p.width, p.height), flags=cv2.INTER_LINEAR,
+                                borderMode=cv2.BORDER_REFLECT)
 
-        contacted = t >= p.contact_frame
-        tv = rotate(target.verts, rel_rot[t], target_centre) + rel_off[t]
-        flakes = [(tv, contact_c if contacted else target.contrast)]
-        flakes += [(d.verts, d.contrast) for d in distractors]
+            contacted = t >= p.contact_frame
+            tv = rotate(target.verts, rel_rot[t], target_centre) + rel_off[t]
+            flakes = [(tv, contact_c if contacted else target.contrast)]
+            flakes += [(d.verts, d.contrast) for d in distractors]
 
-        contrast = np.zeros((p.height, p.width, 3), np.float32)
-        gt = np.zeros((p.height, p.width), np.uint8)
-        for i, (verts, c) in enumerate(flakes):
-            cov = coverage(apply_affine(m, verts), (p.height, p.width))
-            if cov is None:
-                continue
-            roi, sl = cov
-            contrast[sl] += roi[..., None] * c.astype(np.float32)
-            if i == 0:
-                gt[sl] = np.where(roi >= 0.5, 255, 0).astype(np.uint8)
-        img = bg * (1 + contrast)
+            contrast = np.zeros((p.height, p.width, 3), np.float32)
+            gt = np.zeros((p.height, p.width), np.uint8)
+            for i, (verts, c) in enumerate(flakes):
+                cov = coverage(apply_affine(m, verts), (p.height, p.width))
+                if cov is None:
+                    continue
+                roi, sl = cov
+                contrast[sl] += roi[..., None] * c.astype(np.float32)
+                if i == 0:
+                    gt[sl] = np.where(roi >= 0.5, 255, 0).astype(np.uint8)
+            img = bg * (1 + contrast)
 
-        # Image motion at the frame centre between consecutive frames.
-        speed = 0.0
-        if prev_m is not None:
-            w = apply_affine(cv2.invertAffineTransform(m), np.array([[p.width / 2, p.height / 2]]))
-            d = (apply_affine(m, w) - apply_affine(prev_m, w))[0]
-            speed = float(np.linalg.norm(d))
-            if speed > p.blur_speed:
-                img = cv2.filter2D(img, -1, motion_kernel(d, speed * p.exposure_fraction),
-                                   borderType=cv2.BORDER_REFLECT)
-                blurred += 1
-        speeds.append(speed)
-        prev_m = m
+            # Image motion at the frame centre between consecutive frames.
+            speed = 0.0
+            if prev_m is not None:
+                w = apply_affine(cv2.invertAffineTransform(m), np.array([[p.width / 2, p.height / 2]]))
+                d = (apply_affine(m, w) - apply_affine(prev_m, w))[0]
+                speed = float(np.linalg.norm(d))
+                if speed > p.blur_speed:
+                    img = cv2.filter2D(img, -1, motion_kernel(d, speed * p.exposure_fraction),
+                                       borderType=cv2.BORDER_REFLECT)
+                    blurred += 1
+            speeds.append(speed)
+            prev_m = m
 
-        img = img * vig * gain[t] + rng.normal(0, p.noise_sigma, img.shape).astype(np.float32)
-        frame = np.clip(img + 0.5, 0, 255).astype(np.uint8)
-        sink.write(frame)
+            img = img * vig * gain[t] + rng.normal(0, p.noise_sigma, img.shape).astype(np.float32)
+            frame = np.clip(img + 0.5, 0, 255).astype(np.uint8)
+            sink.write(frame)
 
-        cv2.imwrite(str(out / "gt_masks" / f"{t:06d}.png"), gt)
-        ys, xs = np.nonzero(gt)
-        area = int(xs.size)
-        cx, cy = (float(xs.mean()), float(ys.mean())) if area else (float("nan"), float("nan"))
-        rows.append([t, round(t / p.fps, 4), round(cx, 3), round(cy, 3), area, int(contacted)])
-        if t == 0:
-            init_xy = interior_point(gt > 0)
-    sink.close()
+            cv2.imwrite(str(out / "gt_masks" / f"{t:06d}.png"), gt)
+            ys, xs = np.nonzero(gt)
+            area = int(xs.size)
+            cx, cy = (float(xs.mean()), float(ys.mean())) if area else (float("nan"), float("nan"))
+            rows.append([t, round(t / p.fps, 4), round(cx, 3), round(cy, 3), area, int(contacted)])
+            if t == 0:
+                init_xy = interior_point(gt > 0)
 
     with open(out / "gt.csv", "w", newline="") as f:
         wr = csv.writer(f)

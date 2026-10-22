@@ -8,15 +8,12 @@ import pytest
 
 from flaketrack.eval.synthetic import generate
 
-# Short clips keep the test fast; 200 frames is enough to cross the contact frame.
-N_FRAMES = 200
+N_FRAMES = 300
 
 
 @pytest.fixture(scope="module")
-def synth_dir(tmp_path_factory) -> Path:
-    out = tmp_path_factory.mktemp("synth")
-    generate(out, seed=0, n_frames=N_FRAMES)
-    return out
+def synth_dir(synth300: Path) -> Path:
+    return synth300
 
 
 def test_files_exist(synth_dir: Path) -> None:
@@ -59,3 +56,22 @@ def test_reproducible(tmp_path: Path) -> None:
         ma = cv2.imread(str(tmp_path / "a" / "gt_masks" / f"{i:06d}.png"))
         mb = cv2.imread(str(tmp_path / "b" / "gt_masks" / f"{i:06d}.png"))
         assert np.array_equal(ma, mb)
+
+
+def test_odd_size_rejected(tmp_path: Path) -> None:
+    from flaketrack.eval.synthetic import SynthParams
+    with pytest.raises(ValueError, match="even"):
+        generate(tmp_path / "odd", n_frames=2, params=SynthParams(width=641))
+    assert not (tmp_path / "odd").exists()
+
+
+def test_sink_aborted_on_error(tmp_path: Path, monkeypatch) -> None:
+    import flaketrack.eval.synthetic as synth
+
+    calls = []
+    real = synth.VideoSink.abort
+    monkeypatch.setattr(synth.VideoSink, "abort", lambda self: (calls.append(1), real(self)))
+    monkeypatch.setattr(synth, "interior_point", lambda m: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        generate(tmp_path / "x", n_frames=2)
+    assert calls == [1]

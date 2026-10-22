@@ -1,0 +1,7 @@
+# Tested with Python 3.14 and the versions in comments.
+numpy            # 2.5.4
+opencv-python    # 5.0.0 (needs a GUI build for --gui and the label editor)
+scipy            # 1.18.1
+pyyaml           # 6.0.3
+matplotlib       # 3.11.2, only for --debug plots and scripts/inspect_videos.py
+pytest           # 9.1.1, only for the tests
