@@ -71,6 +71,21 @@ Useful options: `--debug` (extra diagnostic videos and plots in `OUT/debug/`),
 `--max-frames 100` (quick test), `--config my.yaml` (override any setting, see §6),
 `--refiner none` (motion only, faster, outline shape frozen).
 
+**Several flakes.** Any flake can be selected. Each run follows one flake; for several,
+run once per flake and draw them together:
+
+```bash
+python -m flaketrack track --video data/raw/recording2.avi --out runs/multi/A --init-point 1320 720
+python -m flaketrack track --video data/raw/recording2.avi --out runs/multi/B --init-point 1700 900
+PYTHONPATH=. python scripts/combine_runs.py --video data/raw/recording2.avi \
+    --runs runs/multi/A runs/multi/B --out runs/multi/combined.mp4
+```
+
+`combine_runs.py` also checks that the distances between the flakes stayed constant
+(they sit on the same substrate), which catches a run that slipped onto another flake.
+Six flakes on recording2: all frames OK, distances constant to 0.74 px (median std) while
+the stage moved ~750 px.
+
 **Outputs** in `--out`:
 
 | file | content |
