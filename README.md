@@ -23,7 +23,7 @@ Python 3.10 or newer. `ffmpeg` is optional but recommended (the output video is 
 H.264, which plays everywhere).
 
 ```bash
-git clone https://github.com/leminhloc2008/flaketrack.git
+git clone https://github.com/leminh-lockin/flaketrack.git
 cd flaketrack
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
