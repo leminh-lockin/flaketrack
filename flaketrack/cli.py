@@ -28,6 +28,14 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--max-frames", type=int)
     t.add_argument("--refiner", choices=["none", "classical"],
                    help="mask refiner (default: refine.method in the config)")
+
+    lv = sub.add_parser("live", help="play a video or camera; click a flake to track it live")
+    src = lv.add_mutually_exclusive_group(required=True)
+    src.add_argument("--video")
+    src.add_argument("--camera", type=int, help="OpenCV camera index (USB/UVC cameras)")
+    lv.add_argument("--out", help="optional: save track.csv / masks.jsonl here")
+    lv.add_argument("--config", help="YAML overriding the defaults")
+    lv.add_argument("--refiner", choices=["none", "classical"])
     return ap
 
 
@@ -51,6 +59,11 @@ def gui_spec(video: str, out: str, cfg: dict) -> InitSpec | None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config)
+    if args.command == "live":
+        from .live import run_live  # lazy: opens a display connection
+        summary = run_live(cfg, args.video, args.camera, args.out, args.refiner)
+        print(f"live session: {summary['frames_seen']} frames, {len(summary['selections'])} selection(s)")
+        return 0
     if args.gui:
         spec = gui_spec(args.video, args.out, cfg)
         if spec is None:

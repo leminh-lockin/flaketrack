@@ -65,6 +65,7 @@ flaketrack/
   track.py        the main loop: MotionTracker, confidence(), StatusMachine, outputs, --debug
   video_io.py     threaded reader, overlay/plain video writers, CSV and JSONL writers
   gui.py          the --gui window (thin; logic in Selection)
+  live.py         `flaketrack live`: play video/camera, click to track in real time (LiveSession)
   cli.py          command-line parsing → track.run()
   eval/
     synthetic.py  generates a test video with exact ground truth
@@ -281,7 +282,7 @@ Caveats:
 
 ## 10. Code tour: one frame through the pipeline
 
-In `track.run()`:
+In `track.run()` (the live window runs the same `FlakeTracker.step` per frame):
 
 1. `VideoReader` (background thread) decodes the frame and makes two shrunk copies:
    processing size (≤ 960 px) and overlay-video size (≤ 1920 px).

@@ -181,6 +181,59 @@ class StatusMachine:
         return "LOST", False
 
 
+@dataclass
+class Step:
+    """Everything one tracked frame produced."""
+    mask: np.ndarray            # reported mask, processing scale
+    status: str                 # OK / LOW / LOST
+    confidence: float
+    parts: dict
+    refine_status: str          # init / refined / skipped / off / failed
+    angle_deg: float            # initial orientation + accumulated rotation
+    predicted: np.ndarray | None = None
+    refined: np.ndarray | None = None
+    prev_mask: np.ndarray | None = None
+    motion: motion.MotionResult | None = None
+    scene: motion.SceneStep | None = None
+    coast: str = ""
+
+
+class FlakeTracker:
+    """One flake, frame by frame: start(proc, mask) on the selection frame,
+    then step(proc) on every following frame. Used by run() (files) and by
+    the live window, so both track identically."""
+
+    def __init__(self, cfg: dict, inv_scale: Scales, refiner: str | None = None):
+        self.cfg = cfg
+        self.inv = inv_scale
+        self.refiner: Refiner = make_refiner(refiner or cfg["refine"]["method"], cfg)
+        self.motion: MotionTracker | None = None
+
+    def start(self, proc: np.ndarray, mask: np.ndarray) -> Step:
+        self.motion = MotionTracker(proc, mask, self.cfg)
+        self.refiner.init(proc, mask)
+        self.states = StatusMachine(self.cfg)
+        self.ref_area = float(masks.area(mask))
+        self.angle0 = masks.orientation_deg(mask, self.inv)
+        return Step(mask, "OK", 1.0, {"iou": 1.0, "area": 1.0, "motion": 1.0}, "init", self.angle0)
+
+    def step(self, proc: np.ndarray) -> Step:
+        tc = self.cfg["track"]
+        prev_mask = self.motion.mask
+        predicted, res, sc, coast = self.motion.predict(proc)
+        refined, rinfo = self.refiner.update(proc, predicted)
+        rstat = rinfo["status"]
+        conf, parts = confidence(predicted, refined, rstat, self.ref_area, res, self.cfg)
+        status, accept = self.states.step(conf)
+        mask = refined if accept else predicted
+        # Only an image-fitted mask becomes the new anchor (see MotionTracker).
+        self.motion.commit(mask, rebase=accept and rstat == "refined")
+        if accept:
+            self.ref_area += tc["area_ema"] * (masks.area(mask) - self.ref_area)
+        return Step(mask, status, conf, parts, rstat, self.angle0 + self.motion.rotation_deg,
+                    predicted, refined, prev_mask, res, sc, coast)
+
+
 def frame_ranges(statuses: list[str], wanted: str) -> list[list[int]]:
     """Inclusive [start, end] frame ranges where status == wanted."""
     out: list[list[int]] = []
@@ -364,18 +417,15 @@ def run(video: str | Path, out_dir: str | Path, spec: InitSpec, cfg: dict,
     sxy = axis_scales(full_size, proc_size)
     inv = (1.0 / sxy[0], 1.0 / sxy[1])
     full_px_per_proc_px = inv[0] * inv[1]
-    ref: Refiner = make_refiner(refiner or cfg["refine"]["method"], cfg)
+    ft = FlakeTracker(cfg, inv, refiner)
 
     counts = {"OK": 0, "LOW": 0, "LOST": 0}
     methods = {"ecc": 0, "phase": 0, "none": 0}
     refine_counts = {"refined": 0, "skipped": 0, "off": 0, "failed": 0}
     coasts = {"scene": 0, "velocity": 0, "stopped": 0}
     unreliable = 0
-    tracker: MotionTracker | None = None
-    states = StatusMachine(cfg)
     records: list[dict] = []
     info: dict = {}
-    angle0, ref_area = 0.0, 0.0
     n = 0
     t_init = 0.0
     # ExitStack: whatever was opened gets closed, in reverse order, even if a
@@ -389,7 +439,7 @@ def run(video: str | Path, out_dir: str | Path, spec: InitSpec, cfg: dict,
         for i, (proc, small) in reader:
             if max_frames is not None and i >= max_frames:
                 break
-            if tracker is None:
+            if ft.motion is None:
                 t0 = time.perf_counter()
                 mask, info = initial_mask(proc, (reader.height, reader.width), sxy, spec, cfg)
                 t_init = time.perf_counter() - t0
@@ -397,40 +447,28 @@ def run(video: str | Path, out_dir: str | Path, spec: InitSpec, cfg: dict,
                     write_debug(out, proc, mask, info, cfg)
                 if not mask.any():
                     raise InitError(info.get("failure", "empty initial mask"))
-                tracker = MotionTracker(proc, mask, cfg)
-                ref.init(proc, mask)
-                angle0 = masks.orientation_deg(mask, inv)
-                ref_area = float(masks.area(mask))
-                conf, parts, status, rstat = 1.0, {"iou": 1.0, "area": 1.0, "motion": 1.0}, "OK", "init"
+                st = ft.start(proc, mask)
             else:
-                prev_mask = tracker.mask
-                predicted, res, sc, coast = tracker.predict(proc)
-                refined, rinfo = ref.update(proc, predicted)
-                rstat = rinfo["status"]
-                conf, parts = confidence(predicted, refined, rstat, ref_area, res, cfg)
-                status, accept = states.step(conf)
-                mask = refined if accept else predicted
-                # Only an image-fitted mask becomes the new anchor (see MotionTracker).
-                tracker.commit(mask, rebase=accept and rstat == "refined")
-                if accept:
-                    ref_area += tc["area_ema"] * (masks.area(mask) - ref_area)
-                methods[res.method] += 1
-                refine_counts[rstat] += 1
-                unreliable += not res.reliable
-                if coast:
-                    coasts[coast] += 1
+                st = ft.step(proc)
+                methods[st.motion.method] += 1
+                refine_counts[st.refine_status] += 1
+                unreliable += not st.motion.reliable
+                if st.coast:
+                    coasts[st.coast] += 1
                 if dbg:
-                    dbg.write(i, proc, prev_mask, predicted, refined, res, sc, coast, rstat, conf, status)
+                    dbg.write(i, proc, st.prev_mask, st.predicted, st.refined, st.motion, st.scene, st.coast,
+                              st.refine_status, st.confidence, st.status)
+            mask, status, conf, parts, rstat = st.mask, st.status, st.confidence, st.parts, st.refine_status
             counts[status] += 1
             records.append({"frame": i, "status": status, "confidence": round(conf, 4),
                             "c_iou": round(parts["iou"], 4), "c_area": round(parts["area"], 4),
                             "c_motion": round(parts["motion"], 4), "refine": rstat,
                             "area_px": round(masks.area(mask) * full_px_per_proc_px, 1),
-                            "ref_area_px": round(ref_area * full_px_per_proc_px, 1)})
+                            "ref_area_px": round(ft.ref_area * full_px_per_proc_px, 1)})
             # LOST frames carry no outline anywhere: not in the video, not in masks.jsonl.
             polys = [] if status == "LOST" else masks.to_polygons(mask, inv)
             writer.write(small, polys, status, i)
-            csv_w.write(frame_row(i, reader.fps, mask, sxy, conf, status, angle0 + tracker.rotation_deg))
+            csv_w.write(frame_row(i, reader.fps, mask, sxy, conf, status, st.angle_deg))
             jsonl_w.write(i, status, polys)
             n += 1
         t_loop_end = time.perf_counter()
@@ -448,7 +486,7 @@ def run(video: str | Path, out_dir: str | Path, spec: InitSpec, cfg: dict,
         "seconds_init": round(t_init, 3),
         # Finalising = closing outputs: overlay transcode, debug plot/videos.
         "seconds_finalize": round(t_end - t_loop_end, 2),
-        "refiner": ref.name,
+        "refiner": ft.refiner.name,
         "counts": counts,
         "low_ranges": frame_ranges(statuses, "LOW"),
         "lost_ranges": frame_ranges(statuses, "LOST"),

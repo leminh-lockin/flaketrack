@@ -54,6 +54,29 @@ python -m flaketrack track --video data/raw/recording2.avi --out runs/my_run --g
 The choice is saved to `runs/my_run/init.json` together with the exact command-line
 arguments that repeat it without the window.
 
+**Live** — the video plays in a window; click any flake at any moment and it is
+outlined and tracked as the video plays. Click another flake to switch.
+
+```bash
+python -m flaketrack live --video data/raw/recording2.avi            # recorded video
+python -m flaketrack live --camera 0                                 # microscope camera
+python -m flaketrack live --video data/raw/recording2.avi --out runs/live   # also save CSV
+```
+
+| key / mouse | action |
+|---|---|
+| left click | track the flake under the cursor (switches if one is already tracked) |
+| right click | stop tracking |
+| Space | pause / resume (you can click while paused to pick precisely) |
+| Esc or q | quit |
+
+Live speed (tracking + drawing, this desktop): recording2 (2736 px, 30 fps video) 28 fps;
+recording1 and recording4 (5440 px, 10 fps video) 10 fps, i.e. real time in all cases.
+`--camera N` works for cameras that the operating system sees as an ordinary video device
+(USB/UVC); scientific cameras that need a vendor SDK need a small adapter (not written yet).
+With a camera the window always shows the newest image; if tracking is slower than the
+camera, frames are skipped rather than queued, so the view never lags.
+
 **Headless** (scripts, batch runs, the lab machine over ssh):
 
 ```bash

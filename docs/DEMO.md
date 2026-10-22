@@ -33,20 +33,24 @@ combine command in part 3.
 - Segment 3 (failure): the flake leaves the field of view; LOST is correct, but it is
   not picked up again when it comes back. Say this plainly; the fix is known.
 
-## 2. Live: pick a flake (3 min)
+## 2. Live: click a flake, watch it tracked (3 min)
 
 ```bash
-python -m flaketrack track --video data/raw/recording2.avi --out runs/meeting --gui
+python -m flaketrack live --video data/raw/recording2.avi
 ```
 
-- Click a flake — the outline appears with its area.
-- Press `[` and `]` to show the tolerance changes the outline; `b` + drag for a box.
-- Enter → tracking runs (~25 s for 478 frames at ~19 fps; the requirement is ≥ 5 fps).
-- Open `runs/meeting/tracked.mp4` and `runs/meeting/track.csv`.
+- The video plays. Click a flake: it is outlined and followed as the stage moves
+  (~28 fps on this clip, i.e. real time; the requirement is ≥ 5 fps).
+- Click a different flake: tracking switches immediately. Right-click stops.
+- Space pauses — handy to click a small flake precisely, then resume.
+- Good flakes to click on recording2 (stay in view): the yellow triangle and the yellow
+  square just right of centre, the large dark-blue flake right of them. Avoid flakes near
+  the right or bottom edge: the stage moves them out of view (the failure case).
+- Same with the microscope camera: `python -m flaketrack live --camera 0` — works if the
+  camera shows up as a normal video device; vendor-SDK cameras need an adapter.
 
-Safe clicks on recording2 frame 0 (full-res pixels): yellow (1320, 720), dark blue
-(1700, 900), yellow square (1610, 730). Avoid flakes near the right or bottom edge: the
-stage moves them out of view (that is the failure case).
+Batch version (writes the overlay video and CSV, ~25 s for this clip):
+`python -m flaketrack track --video data/raw/recording2.avi --out runs/meeting --gui`
 
 ## 3. "Can it select other flakes?" (2 min) — play `runs/multi/all_flakes.mp4`
 
