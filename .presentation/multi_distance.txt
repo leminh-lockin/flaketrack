@@ -1,0 +1,1 @@
+pairwise centroid distances, 15 pairs: median std 0.74 px; worst pair D_big_yellow-E_greyblue std 1.24 px, range 6.6 px (full-res)

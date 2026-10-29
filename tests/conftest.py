@@ -4,7 +4,6 @@ import pytest
 
 from flaketrack.eval.synthetic import generate
 
-
 @pytest.fixture(scope="session")
 def synth30(tmp_path_factory) -> Path:
     """30-frame synthetic clip shared by the init and end-to-end tests."""
