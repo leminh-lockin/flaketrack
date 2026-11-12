@@ -140,3 +140,22 @@ def test_rejected_initial_measurement_preserves_clicked_region():
     params.refine_min_support = 0.5
     # A different contact region cannot silently replace the user's unfulfilled click.
     assert tracker.step(contact_frame(150, cx=1150), 30) is None
+
+
+def test_refinement_reaches_edge_where_rings_are_cut_short():
+    """Contact close to the image edge: rings on that side are cut short, so
+    that side is not ring-facing. Snapping only the ring arc left it inside
+    the true edge (a visible gap); snapping all free boundary closes it."""
+    cx, cy, a = W - 320, 500, 280
+    frame = contact_frame(a, cx=cx, cy=cy)
+    yy, xx = np.mgrid[:H, :W]
+    truth = (xx - cx) ** 2 + (yy - cy) ** 2 < a ** 2
+    side = xx > cx + 0.7 * a                       # the cut-short side
+    errs = {}
+    for scope in ("ring", "free"):
+        t = StampTracker(params=StampParams(refine_scope=scope))
+        t.init(frame)
+        assert t.init_result is not None, scope
+        m = t.init_result.mask.astype(bool)
+        errs[scope] = (m ^ truth)[side].sum()
+    assert errs["free"] < 0.5 * errs["ring"]

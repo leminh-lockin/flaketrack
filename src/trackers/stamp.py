@@ -137,6 +137,11 @@ class StampParams:
     refine_arc_distance_px: float = 5.0
     refine_min_gradient: float = 1.0
     refine_offset_penalty: float = 0.35
+    # Which boundary to snap to the native-resolution edge. "free": everything
+    # not clipped by the field stop. "ring": only the longest ring-facing arc;
+    # this left the rest ~10 proc px inside the true edge (grad_sigma band),
+    # visible as a gap wherever rings are cut short, e.g. near the frame edge.
+    refine_scope: str = "free"
     refine_smoothness: float = 0.12
     refine_min_support: float = 0.5
     refine_max_limit_frac: float = 0.35
@@ -706,7 +711,8 @@ class StampTracker(BaseTracker):
         chosen = fill_channels(chosen, small, self.p)
         result = self._accept(chosen, overlap, frame.shape[:2])
         if self.p.refine_native:
-            mask, poly, quality = refine_boundary(frame, chosen.mask, chosen.ring_pts, self.p)
+            anchor = chosen.free_pts if self.p.refine_scope == "free" else chosen.ring_pts
+            mask, poly, quality = refine_boundary(frame, chosen.mask, anchor, self.p)
             self.diagnostics.update(quality)
             if (quality["refinement_support"] < self.p.refine_min_support
                     or quality["refinement_limit_frac"] > self.p.refine_max_limit_frac):
