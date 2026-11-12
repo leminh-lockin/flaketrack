@@ -319,3 +319,74 @@ def estimate(prev: np.ndarray, cur: np.ndarray, prev_mask: np.ndarray, guess: np
         notes.append(why)
         return MotionResult(guess, resp, "phase", False, roi, "; ".join(notes))
     return MotionResult(t, resp, "phase", True, roi, "; ".join(notes))
+
+
+# ---------------------------------------------------------------- substrate vs. a keyframe
+
+class SubstrateAnchor:
+    """Where the substrate is now relative to the selection frame.
+
+    Corner features of the keyframe (flakes, particles: not fringes, which
+    are lines) are followed by pyramidal LK straight from the keyframe to
+    the current frame, forward/back checked, and fitted with RANSAC
+    (translation + rotation + scale ~1). Measuring against the keyframe,
+    not chaining frame-to-frame steps, is what keeps it from drifting: on
+    260911161447 (stamp sweeping past static flakes) chained steps drifted
+    30 px over 37 s, the keyframe estimate stayed within 1 px. SceneMotion
+    (phase correlation) is fooled by the moving fringe pattern there too.
+
+    When the keyframe can no longer be matched (a long stage move), the
+    last frame that matched becomes the new keyframe, carrying its
+    transform. `current` is None when the substrate motion is unknown.
+    """
+
+    def __init__(self, gray0: np.ndarray, cfg: dict):
+        self.mc = cfg["motion"]
+        self.current: np.ndarray | None = IDENTITY.copy()   # keyframe-0 -> now
+        self._set_key(gray0, IDENTITY.copy())
+        self._last_good = (gray0, IDENTITY.copy())
+
+    def _set_key(self, gray: np.ndarray, acc: np.ndarray) -> None:
+        h, w = gray.shape
+        allowed = np.zeros((h, w), np.uint8)
+        b = 8
+        allowed[b:h - b, b:w - b] = 255
+        self.key, self.key_acc = gray, acc
+        self.pts = cv2.goodFeaturesToTrack(gray, self.mc["anchor_features"], 0.02, 8, mask=allowed)
+
+    def _match(self, gray: np.ndarray) -> np.ndarray | None:
+        mc = self.mc
+        if self.pts is None or len(self.pts) < mc["anchor_min_inliers"]:
+            return None
+        nxt, ok, _ = cv2.calcOpticalFlowPyrLK(self.key, gray, self.pts, None, maxLevel=4)
+        if nxt is None:
+            return None
+        back, bok, _ = cv2.calcOpticalFlowPyrLK(gray, self.key, nxt, None, maxLevel=4)
+        if back is None:
+            return None
+        good = (ok.ravel() > 0) & (bok.ravel() > 0) & (np.linalg.norm(back - self.pts, axis=2).ravel() < 1.0)
+        a, b = self.pts[good, 0], nxt[good, 0]
+        if len(a) < mc["anchor_min_inliers"]:
+            return None
+        m, inl = cv2.estimateAffinePartial2D(a, b, method=cv2.RANSAC, ransacReprojThreshold=1.5)
+        if m is None or inl is None:
+            return None
+        keep = inl.ravel().astype(bool)
+        h, w = gray.shape
+        spread = np.ptp(a[keep], axis=0) if keep.any() else np.zeros(2)
+        if (keep.sum() < mc["anchor_min_inliers"] or keep.mean() < 0.5
+                or min(spread) < 0.15 * min(h, w) or not 0.97 < np.hypot(m[0, 0], m[1, 0]) < 1.03):
+            return None
+        return m
+
+    def update(self, gray: np.ndarray) -> np.ndarray | None:
+        m = self._match(gray)
+        if m is None and self._last_good[0] is not self.key:
+            self._set_key(*self._last_good)          # re-key on the last matched frame
+            m = self._match(gray)
+        if m is None:
+            self.current = None
+            return None
+        self.current = compose(m, self.key_acc)
+        self._last_good = (gray, self.current)
+        return self.current

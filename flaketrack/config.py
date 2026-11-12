@@ -58,6 +58,8 @@ DEFAULTS: dict[str, Any] = {
         "scene_min_response": 0.3,  # scene phase-correlation response below this -> not used
         "identity_tol_px": 10.0,    # flake step may differ from scene motion by this much, px
         "max_coast_frames": 5,      # without scene motion, coast on velocity this long, then stop
+        "anchor_features": 300,     # SubstrateAnchor: corner features on the keyframe
+        "anchor_min_inliers": 20,   # fewer RANSAC inliers -> substrate motion unknown
     },
     "refine": {
         "method": "classical",      # none | classical (CLI --refiner overrides)
@@ -78,6 +80,11 @@ DEFAULTS: dict[str, Any] = {
         "w_area": 1.0,              #   IoU(predicted, refined), area vs reference,
         "w_motion": 1.0,            #   motion reliability / ECC correlation
         "prefetch_frames": 4,       # decoded frames buffered by the reader thread
+        "anchor_settle_frames": 10, # reference shape = first accepted outline after this many frames
+        "anchor_max_frac": 0.12,    # refined area off the selection's by more than this -> rejected
+        "anchor_tol_px": 3,         # registration slack when testing a rejected fit for a hold:
+        "hold_max_outside": 0.2,    # rejected fit still mostly inside the selection ...
+        "hold_max_missing": 0.85,   # ... and some of the flake visible: hold the shape (LOW)
     },
     "output": {
         "video_name": "tracked.mp4",

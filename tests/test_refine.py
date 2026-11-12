@@ -60,10 +60,26 @@ def test_confidence_is_a_product() -> None:
     a[10:30, 10:30] = True
     res = motion.MotionResult(motion.IDENTITY, 0.9, "ecc", True, None)
     c, parts = confidence(a, a, "refined", ref_area=800.0, res=res, cfg=DEFAULTS)  # area 400 vs 800
-    assert parts == {"iou": 1.0, "area": 0.5, "motion": 0.9}
+    assert parts == {"iou": 1.0, "area": 0.5, "motion": 0.9, "anchor": 1.0}
     assert c == pytest.approx(0.45)
     bad = motion.MotionResult(motion.IDENTITY, 0.9, "ecc", False, None)
     assert confidence(a, a, "refined", 400.0, bad, DEFAULTS)[0] == 0.0
+
+
+def test_confidence_rejects_slow_drift_from_selection_area() -> None:
+    # Each frame agrees with the last (iou 1, area vs the drifting EMA 1), but
+    # the mask is half the selected flake: a rigid flake cannot do that.
+    a = np.zeros((50, 50), bool)
+    a[10:30, 10:30] = True
+    res = motion.MotionResult(motion.IDENTITY, 0.9, "ecc", True, None)
+    sel = np.zeros_like(a)
+    sel[10:30, 10:50] = True                                   # selected flake: twice the size
+    c, parts = confidence(a, a, "refined", 400.0, res, DEFAULTS, selection=sel)
+    assert parts["anchor"] == 0.0 and c == 0.0
+    sel[:] = False
+    sel[10:30, 10:31] = True                                   # 1 px off: fine
+    c, parts = confidence(a, a, "refined", 400.0, res, DEFAULTS, selection=sel)
+    assert parts["anchor"] == 1.0 and c == pytest.approx(0.9)
 
 
 def test_status_machine() -> None:

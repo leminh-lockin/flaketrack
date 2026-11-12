@@ -32,7 +32,7 @@ class VideoReader:
     frame cost ~30 ms and overlap with tracking there (OpenCV releases the GIL).
     """
 
-    def __init__(self, path: str | Path, prefetch: int = 4, derive=None):
+    def __init__(self, path: str | Path, prefetch: int = 4, derive=None, start_frame: int = 0):
         self.path = Path(path)
         cap = cv2.VideoCapture(str(self.path))
         if not cap.isOpened():
@@ -46,6 +46,8 @@ class VideoReader:
         cap.release()
         self.prefetch = max(1, prefetch)
         self.derive = derive
+        # Yielded indices stay source-frame numbers when starting mid-video.
+        self.start_frame = max(0, int(start_frame))
 
     def __iter__(self) -> Iterator[tuple[int, object]]:
         q: queue.Queue = queue.Queue(maxsize=self.prefetch)
@@ -53,6 +55,8 @@ class VideoReader:
 
         def worker() -> None:
             cap = cv2.VideoCapture(str(self.path))
+            if self.start_frame:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, self.start_frame)
             try:
                 while not stop.is_set():
                     ok, frame = cap.read()
@@ -68,7 +72,7 @@ class VideoReader:
 
         t = threading.Thread(target=worker, daemon=True)
         t.start()
-        i = 0
+        i = self.start_frame
         try:
             while (item := q.get()) is not None:
                 if isinstance(item, Exception):

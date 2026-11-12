@@ -54,6 +54,24 @@ def initial_mask(proc: np.ndarray, full_shape: tuple[int, int], sxy: Scales,
     raise ValueError(f"unknown init kind {spec.kind}")
 
 
+def _gray(proc: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(proc, cv2.COLOR_BGR2GRAY) if proc.ndim == 3 else proc
+
+
+def shape_check(refined: np.ndarray, selection: np.ndarray, tol_px: int) -> tuple[float, float]:
+    """(missing, outside): fraction of the selection's core the mask lacks,
+    and fraction of the mask beyond the selection's tolerance band. The
+    band absorbs a few px of registration error, which on a small flake
+    would otherwise sink a plain IoU."""
+    ref_a = masks.area(refined)
+    core = masks.erode(selection, tol_px)
+    if not core.any():
+        core = selection
+    missing = 1.0 - masks.area(core & refined) / masks.area(core)
+    outside = masks.area(refined & ~masks.dilate(selection, tol_px)) / ref_a if ref_a else 1.0
+    return missing, outside
+
+
 class MotionTracker:
     """Predicts the mask in the next frame by rigid motion.
 
@@ -68,6 +86,12 @@ class MotionTracker:
         self.cfg = cfg
         self.base = mask0                       # trusted anchor mask
         self.acc = motion.IDENTITY.copy()       # base frame -> current
+        self.mask0 = mask0                      # reference shape (see FlakeTracker: settled)
+        # Selection frame -> current by substrate motion (None = unknown). Not
+        # the flake's own ECC motion nor SceneMotion: under a stamp both lock
+        # onto the moving fringes (260911161447: 90 px and 60 px of drift
+        # over 13 s with every frame reported reliable, flakes static).
+        self.substrate = motion.SubstrateAnchor(_gray(proc0), cfg)
         self.velocity = motion.IDENTITY.copy()  # last step, the constant-velocity guess
         self.mask = mask0                       # mask reported for the latest frame
         self.prev = proc0
@@ -95,10 +119,22 @@ class MotionTracker:
             else:
                 step, coast = motion.IDENTITY.copy(), "stopped"
         self.acc = motion.compose(step, self.acc)
+        self.substrate.update(_gray(proc))
         self.velocity = step
         self.rotation_deg += motion.rotation_deg(step)
         self.prev = proc
         return motion.warp_mask(self.base, self.acc), res, sc, coast
+
+    def reanchor(self, mask: np.ndarray, proc: np.ndarray) -> None:
+        """Make `mask`, on this frame, the reference shape."""
+        self.mask0 = mask
+        self.substrate = motion.SubstrateAnchor(_gray(proc), self.cfg)
+
+    def selection_now(self) -> np.ndarray | None:
+        """The selected mask carried with the substrate to the current frame;
+        None when the substrate motion is unknown."""
+        m = self.substrate.current
+        return None if m is None else motion.warp_mask(self.mask0, m)
 
     def commit(self, mask: np.ndarray, rebase: bool) -> None:
         """Record this frame's mask; `rebase` makes it the new trusted anchor."""
@@ -115,7 +151,8 @@ def motion_score(res: motion.MotionResult) -> float:
 
 
 def confidence(predicted: np.ndarray, refined: np.ndarray, refine_status: str, ref_area: float,
-               res: motion.MotionResult | None, cfg: dict) -> tuple[float, dict]:
+               res: motion.MotionResult | None, cfg: dict,
+               selection: np.ndarray | None = None) -> tuple[float, dict]:
     """Product of three scores in [0, 1], each raised to its weight.
 
     A product, not an average (arithmetic or geometric): one bad score must
@@ -126,6 +163,17 @@ def confidence(predicted: np.ndarray, refined: np.ndarray, refine_status: str, r
     A failed refinement returns the prediction itself; scoring its IoU with
     the prediction (1.0) would count the failure as agreement, so it scores 0.
     Intentional motion-only frames (refiner off / skipped) score 1.
+
+    "anchor" compares the mask's area with the selection's (`selection`:
+    the selected mask carried by substrate motion; None = unknown, not
+    scored). Area, not position: a flake picked up by the stamp moves
+    relative to the substrate but keeps its size, and must still be
+    followed. The other scores only compare neighbouring frames,
+    so a mask losing ~1% per frame passes every one of them: under a stamp,
+    the contact front changes the flake's colour as it sweeps across, and
+    GrabCut gave up the covered part frame by frame (260911161447: 3900 ->
+    1060 px over 12 s, all OK at conf >0.9). A flake is rigid, so an area
+    off by more than track.anchor_max_frac scores 0.
     """
     tc = cfg["track"]
     a = masks.area(refined)
@@ -134,8 +182,12 @@ def confidence(predicted: np.ndarray, refined: np.ndarray, refine_status: str, r
         "iou": 0.0 if refine_status == "failed" else masks.iou(predicted, refined),
         "area": min(ratio, 1 / ratio) if ratio > 0 else 0.0,
         "motion": motion_score(res) if res is not None else 1.0,
+        "anchor": 1.0,
     }
-    weights = {"iou": tc["w_iou"], "area": tc["w_area"], "motion": tc["w_motion"]}
+    if selection is not None and selection.any():
+        r = a / masks.area(selection)
+        parts["anchor"] = 1.0 if abs(r - 1.0) <= tc["anchor_max_frac"] else 0.0
+    weights = {"iou": tc["w_iou"], "area": tc["w_area"], "motion": tc["w_motion"], "anchor": 1.0}
     return float(np.prod([parts[k] ** w for k, w in weights.items()])), parts
 
 
@@ -158,6 +210,12 @@ class StatusMachine:
         self.lost = False
         self.low_run = 0
         self.good_run = 0
+
+    def hold(self) -> tuple[str, bool]:
+        """Motion is sound but the outline cannot be re-fitted (the flake's
+        appearance changed, e.g. under the stamp): keep the rigid shape as
+        LOW without counting towards LOST."""
+        return ("LOST" if self.lost else "LOW"), False
 
     def step(self, conf: float) -> tuple[str, bool]:
         """Returns (status, accept refined mask and update reference)."""
@@ -196,6 +254,7 @@ class Step:
     motion: motion.MotionResult | None = None
     scene: motion.SceneStep | None = None
     coast: str = ""
+    held: bool = False          # LOW because the rigid shape is being held (see FlakeTracker.step)
 
 
 class FlakeTracker:
@@ -209,13 +268,20 @@ class FlakeTracker:
         self.refiner: Refiner = make_refiner(refiner or cfg["refine"]["method"], cfg)
         self.motion: MotionTracker | None = None
 
-    def start(self, proc: np.ndarray, mask: np.ndarray) -> Step:
+    def start(self, proc: np.ndarray, mask: np.ndarray, trusted: bool = False) -> Step:
+        """trusted=True: `mask` is exact (drawn by hand), so it is the
+        reference shape from this frame on instead of after settling."""
         self.motion = MotionTracker(proc, mask, self.cfg)
         self.refiner.init(proc, mask)
         self.states = StatusMachine(self.cfg)
         self.ref_area = float(masks.area(mask))
+        # The reference shape for the rigid-shape check is the outline after
+        # it has settled, not the raw click: the click's flood fill can be
+        # 15% off and the first refinements correct it (recording2 at
+        # (1700, 900): 11128 -> ~9650 px within a few frames).
+        self.frames, self.anchored = 0, trusted
         self.angle0 = masks.orientation_deg(mask, self.inv)
-        return Step(mask, "OK", 1.0, {"iou": 1.0, "area": 1.0, "motion": 1.0}, "init", self.angle0)
+        return Step(mask, "OK", 1.0, {"iou": 1.0, "area": 1.0, "motion": 1.0, "anchor": 1.0}, "init", self.angle0)
 
     def step(self, proc: np.ndarray) -> Step:
         tc = self.cfg["track"]
@@ -223,15 +289,37 @@ class FlakeTracker:
         predicted, res, sc, coast = self.motion.predict(proc)
         refined, rinfo = self.refiner.update(proc, predicted)
         rstat = rinfo["status"]
-        conf, parts = confidence(predicted, refined, rstat, self.ref_area, res, self.cfg)
-        status, accept = self.states.step(conf)
-        mask = refined if accept else predicted
-        # Only an image-fitted mask becomes the new anchor (see MotionTracker).
-        self.motion.commit(mask, rebase=accept and rstat == "refined")
+        selection = self.motion.selection_now() if self.anchored else None
+        conf, parts = confidence(predicted, refined, rstat, self.ref_area, res, self.cfg, selection)
+        # Hold the rigid shape when only the outline fit failed: the substrate
+        # motion is known (the shape is carried by it) and what is still
+        # visible of the flake lies inside the selection (part of it changed
+        # colour, e.g. under the stamp). A flake that left (picked up) or a
+        # fit that grabbed something else fails this: LOW -> LOST as before.
+        holding = False
+        if selection is not None and parts["anchor"] == 0.0 and rstat == "refined":
+            missing, outside = shape_check(refined, selection, tc["anchor_tol_px"])
+            holding = outside <= tc["hold_max_outside"] and missing <= tc["hold_max_missing"]
+        if holding:
+            status, accept = self.states.hold()
+            mask = selection
+        else:
+            status, accept = self.states.step(conf)
+            mask = refined if accept else predicted
+        # Only an image-fitted mask becomes the new anchor (see MotionTracker),
+        # or, when holding, the selection itself: it is re-derived from the
+        # untouched selection mask each frame, so it does not accumulate
+        # raster drift, and it stops the flake's own ECC (which follows the
+        # fringes here) from walking the next prediction away.
+        self.motion.commit(mask, rebase=holding or (accept and rstat == "refined"))
         if accept:
             self.ref_area += tc["area_ema"] * (masks.area(mask) - self.ref_area)
+        self.frames += 1
+        if not self.anchored and self.frames >= tc["anchor_settle_frames"] and accept:
+            self.motion.reanchor(mask, proc)
+            self.anchored = True
         return Step(mask, status, conf, parts, rstat, self.angle0 + self.motion.rotation_deg,
-                    predicted, refined, prev_mask, res, sc, coast)
+                    predicted, refined, prev_mask, res, sc, coast, held=holding)
 
 
 def frame_ranges(statuses: list[str], wanted: str) -> list[list[int]]:
