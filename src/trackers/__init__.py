@@ -39,7 +39,7 @@ def available() -> list[str]:
 
 def _load_builtin() -> None:
     # Imported lazily so importing the registry never pulls in heavy deps.
-    from . import stamp  # noqa: F401
+    from . import stamp, touchdown  # noqa: F401
 
 
 __all__ = ["BaseTracker", "TrackResult", "get_tracker", "register", "available"]

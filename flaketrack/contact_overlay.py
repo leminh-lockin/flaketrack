@@ -87,7 +87,13 @@ def bridge_over(poly, cover, shape: tuple[int, int]) -> tuple[np.ndarray, int]:
 
 class ContactOverlay:
     def __init__(self, fps: float, disp_to_full: float, threaded: bool = True, hold_s: float = 1.0,
-                 unclear_after_s: float = 3.0):
+                 unclear_after_s: float = 3.0, mode: str = "stamp"):
+        # "stamp": ring-based contact front (src/trackers/stamp.py), close-up view.
+        # "touchdown": brightness-based, zoomed-out Stacking App view of the
+        # whole dome (src/trackers/touchdown.py), where rings are not resolved.
+        if mode not in ("stamp", "touchdown"):
+            raise ValueError(f"unknown contact mode {mode!r}")
+        self.mode = mode
         self.fps = fps
         self.k = disp_to_full                # display px -> full-res px
         self.threaded = threaded
@@ -212,12 +218,12 @@ class ContactOverlay:
                     self._tracker, self._first = None, None
 
     def _process(self, index: int, disp: np.ndarray) -> None:
-        from src.trackers.stamp import StampTracker   # lazy: only when the overlay is used
+        from src.trackers import get_tracker   # lazy: only when the overlay is used
 
         with self._cond:
             gen, tr, first = self._gen, self._tracker, self._first
         if tr is None:
-            tr = StampTracker(fps=self.fps)
+            tr = get_tracker(self.mode, fps=self.fps)
             tr.init(disp, None)
             res, first = tr.init_result, index
         else:
@@ -252,9 +258,16 @@ class ContactOverlay:
         if current_index - at > BANNER_S * self.fps + self.hold_s * self.fps:
             return
         t = at / self.fps
-        msg = {"start": f"Contact started at {t:.1f} s",
-               "present": f"Contact already present (seen from {t:.1f} s)",
-               "stop": f"Contact no longer detected at {t:.1f} s"}[kind]
+        if self.mode == "touchdown":
+            # The bright patch shrinking away is what lift-off looks like in
+            # this view, so here (unlike the ring tracker) it is named so.
+            msg = {"start": f"Touchdown at {t:.1f} s",
+                   "present": f"Already touched down (seen from {t:.1f} s)",
+                   "stop": f"Lift-off at {t:.1f} s"}[kind]
+        else:
+            msg = {"start": f"Contact started at {t:.1f} s",
+                   "present": f"Contact already present (seen from {t:.1f} s)",
+                   "stop": f"Contact no longer detected at {t:.1f} s"}[kind]
         hud.banner(img, msg, (0, 165, 255) if kind == "stop" else CONTACT_COLOUR)
 
     def draw(self, img: np.ndarray, current_index: int, cover=None) -> str | None:

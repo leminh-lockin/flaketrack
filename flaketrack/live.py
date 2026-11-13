@@ -2,6 +2,7 @@
 
     python -m flaketrack live --video data/raw/recording2.avi [--out runs/live]
     python -m flaketrack live --camera 0 [--out runs/live]
+    python -m flaketrack live --video V.mp4 --contact-mode touchdown   # zoomed-out Stacking App view
 
 Left click   select / switch to the flake under the cursor (on the frame shown)
 Shift+click  add the clicked region to the tracked flake (other side of the stamp edge)
@@ -82,7 +83,8 @@ class LiveSession:
     """State of the live window. Coordinates passed in are display pixels."""
 
     def __init__(self, full_size: tuple[int, int], fps: float, cfg: dict, refiner: str | None = None,
-                 contact_threaded: bool = True, contact_on: bool = False, contact_over_flake: bool = False):
+                 contact_threaded: bool = True, contact_on: bool = False, contact_over_flake: bool = False,
+                 contact_mode: str = "stamp"):
         self.cfg = cfg
         self.full_size = full_size
         self.fps = fps
@@ -108,7 +110,7 @@ class LiveSession:
         self._paused_before_poly = False
         self.sink = None   # optional (csv, jsonl) writers
         # Stamp contact front, off until toggled; runs beside the flake tracker.
-        self.contact = ContactOverlay(fps, 1.0 / self.d, threaded=contact_threaded)
+        self.contact = ContactOverlay(fps, 1.0 / self.d, threaded=contact_threaded, mode=contact_mode)
         self.contact.over_flake = contact_over_flake
         if contact_on:
             self.contact.set_enabled(True)
@@ -346,14 +348,15 @@ class CameraSource:
 
 def run_live(cfg: dict, video: str | None = None, camera: int | None = None,
              out: str | None = None, refiner: str | None = None,
-             contact: bool = True, start_s: float = 0.0, contact_over_flake: bool = False) -> dict:
+             contact: bool = True, start_s: float = 0.0, contact_over_flake: bool = False,
+             contact_mode: str = "stamp") -> dict:
     """Open the live window; returns a small summary (also saved with --out)."""
     with ExitStack() as stack:
         if camera is not None:
             src = CameraSource(camera)
             stack.callback(src.close)
             sess = LiveSession(src.size, src.fps, cfg, refiner, contact_on=contact,
-                               contact_over_flake=contact_over_flake)
+                               contact_over_flake=contact_over_flake, contact_mode=contact_mode)
             stack.callback(sess.contact.close)
             frames = None
         else:
@@ -362,7 +365,7 @@ def run_live(cfg: dict, video: str | None = None, camera: int | None = None,
                 raise SystemExit(f"--start {start_s:g} s is past the end of {Path(video).name} "
                                  f"({probe.frame_count / probe.fps:.1f} s long)")
             sess = LiveSession((probe.width, probe.height), probe.fps, cfg, refiner, contact_on=contact,
-                               contact_over_flake=contact_over_flake)
+                               contact_over_flake=contact_over_flake, contact_mode=contact_mode)
             stack.callback(sess.contact.close)
             # Downscaling runs in the decode thread (see VideoReader).
             frames = iter(VideoReader(video, cfg["track"]["prefetch_frames"], derive=sess.prepare,

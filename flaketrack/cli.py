@@ -39,6 +39,9 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--start", type=float, default=0.0, help="video only: start at this time, seconds")
     lv.add_argument("--no-contact", action="store_true",
                     help="start with the stamp contact overlay hidden (toggle with c)")
+    lv.add_argument("--contact-mode", choices=["stamp", "touchdown"], default="stamp",
+                    help="stamp: ring-based contact front (close-up view); touchdown: brightness-based "
+                         "touchdown / lift-off for the zoomed-out Stacking App view of the whole dome")
     lv.add_argument("--contact-over-flake", action="store_true",
                     help="draw the contact line across the tracked flake, not around it (toggle with o)")
     return ap
@@ -68,7 +71,8 @@ def main(argv: list[str] | None = None) -> int:
         from .live import run_live  # lazy: opens a display connection
         summary = run_live(cfg, args.video, args.camera, args.out, args.refiner,
                            contact=not args.no_contact, start_s=args.start,
-                           contact_over_flake=args.contact_over_flake)
+                           contact_over_flake=args.contact_over_flake,
+                           contact_mode=args.contact_mode)
         print(f"live session: {summary['frames_seen']} frames, {len(summary['selections'])} selection(s)")
         return 0
     if args.gui:

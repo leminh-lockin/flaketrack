@@ -142,6 +142,15 @@ class StampParams:
     # this left the rest ~10 proc px inside the true edge (grad_sigma band),
     # visible as a gap wherever rings are cut short, e.g. near the frame edge.
     refine_scope: str = "free"
+    # A region with weak ring support must at least be compact. Real contact
+    # has rings around most of its free edge (ring_frac >= 0.73 on almost all
+    # accepted frames of the reference clips); a chip corner's shadow band
+    # (ring_frac ~0.6) and patchy, uneven contact (~0.4-0.55) pass the ring
+    # score but give irregular outlines (solidity 0.70-0.86 vs >= 0.78, and
+    # >= 0.88 whenever ring_frac < 0.65 on real contact). Both conditions
+    # together -> "uncertain" instead of a wrong outline.
+    weak_ring_frac: float = 0.65
+    weak_ring_min_solidity: float = 0.87
     refine_smoothness: float = 0.12
     refine_min_support: float = 0.5
     refine_max_limit_frac: float = 0.35
@@ -723,6 +732,15 @@ class StampTracker(BaseTracker):
             result.bbox = tuple(int(v) for v in cv2.boundingRect(poly))
             result.info.update(boundary=poly.tolist(), contact_area_px=float(mask.sum()),
                                area_method="native_contour")
+        if chosen.ring_frac < self.p.weak_ring_frac:
+            outline = np.asarray(result.info["boundary"], np.float32).reshape(-1, 2)
+            hull = cv2.contourArea(cv2.convexHull(outline)) if len(outline) >= 3 else 0.0
+            solidity = cv2.contourArea(outline) / hull if hull > 0 else 0.0
+            self.diagnostics["solidity"] = round(float(solidity), 3)
+            if solidity < self.p.weak_ring_min_solidity:
+                self.status = "uncertain"
+                self.diagnostics.update(status=self.status, reason="irregular_weak_rings")
+                return None
         self.status = "contact"
         self._init_point = None
         self._ever_contact = True
