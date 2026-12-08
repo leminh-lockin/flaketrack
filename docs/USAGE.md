@@ -1,4 +1,7 @@
-# flaketrack
+# Classical tracker: usage and reference
+
+This page documents the classical tracker (the `flaketrack track` and `flaketrack live` commands).
+For the GPU tracker and the latest results, see the [main README](../README.md) and [RESULTS.md](RESULTS.md).
 
 flaketrack follows one exfoliated 2D-material flake through a microscope video. You click
 the flake on the first frame; the program finds its outline and keeps that outline on the
@@ -7,7 +10,7 @@ stamp touches it. It writes a video with the outline drawn on every frame, a CSV
 flake's position, area and angle per frame, and the outline polygons — or a red **LOST**
 label on frames where it is not sure it is still on the right flake.
 
-![Tracking on a real clip](docs/img/screenshot_recording2.jpg)
+![Tracking on a real clip](img/screenshot_recording2.jpg)
 
 *recording2 (2736×1824, 30 fps) in the middle of a stage move. Left: the whole field; right:
 zoom on the tracked flake.*
@@ -195,7 +198,7 @@ requirement is ≥ 5 fps.
 | Two flakes touching (recording4) | The initial outline includes a small flake touching the selected one; it is then tracked consistently, i.e. consistently a bit too large. Fix: `[` in the GUI or a box. | all OK, outline too big |
 | Click on bare substrate | Accepted if the noise happens to form a small blob; the program then "tracks" a patch of substrate. | — |
 
-![Failure: flake leaving the field of view](docs/img/failure_edge.jpg)
+![Failure: flake leaving the field of view](img/failure_edge.jpg)
 
 *Left to right: the flake at the right edge (OK); sliding out (LOW); back in view at
 frame 261 but still LOST — the debug view shows the prediction (blue) is only the sliver
@@ -305,4 +308,4 @@ Sizes in px are at processing scale (≤ 960 px wide) unless stated.
 | `output.polygon_decimals` | 1 | decimals of polygon coordinates in masks.jsonl |
 
 For a guided walk-through of the code, outputs and workflow, see
-[docs/TUTORIAL.md](docs/TUTORIAL.md).
+[TUTORIAL.md](TUTORIAL.md).

@@ -1,0 +1,4 @@
+# GPU (learned) tracker, in addition to requirements.txt.
+# Tested with the versions in comments; install the CUDA build of torch from pytorch.org for speed.
+torch            # 2.14.1
+diffusers        # only for flaketrack/learned/diffusion.py (an experiment that was not adopted)

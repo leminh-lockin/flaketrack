@@ -121,7 +121,7 @@ Then run a real clip with the GUI (§4) and look at the same things.
 1. **First look at the raw video** (once per new batch of recordings):
    `python scripts/inspect_videos.py` → `runs/inspect/`. Check resolution and fps,
    whether the corner brightness wanders (auto-exposure on?), and when the stage moves.
-   Facts about our current recordings are in the project rules → "Data facts".
+   Facts about our current recordings are listed under "Data facts" in the project notes.
 2. **Pick the flake**: `--gui`, click inside the flake. Check the green outline covers
    the flake and nothing else:
    - outline too small (only part of the flake) → `]` to raise tolerance;
@@ -205,7 +205,7 @@ Symptom → likely cause → what to try:
 **Synthetic** (exact ground truth, any time):
 `python -m flaketrack.eval.metrics --run runs/X --gt runs/synth` reports mean IoU,
 the share of frames with IoU ≥ 0.5 / ≥ 0.8, LOST rate, fps, before/after contact, and the
-5 worst frames. Use it after *every* code or setting change (the project rules requires it).
+5 worst frames. Use it after *every* code or setting change (a project rule).
 
 **Real clips** need hand labels:
 
@@ -235,7 +235,7 @@ because a few total failures hide inside a good mean.
 
 - Make a YAML with only what you change and pass `--config my.yaml`; do not edit
   defaults casually. Unknown names fail loudly.
-- the project rules rule: **never tune a threshold to fix one clip without saying so and
+- Project rule: **never tune a threshold to fix one clip without saying so and
   re-running the synthetic test and the other clips.** A setting that fixes recording1
   can break recording3. Re-run all, compare `summary.json`s and watch the videos.
 - Thresholds already changed from the original spec, with reasons (git history and
@@ -332,7 +332,7 @@ In `track.run()` (the live window runs the same `FlakeTracker.step` per frame):
   image border (`masks.bbox` against the frame size). Add a test like
   `tests/test_review_fixes.py::test_flake_leaving_and_reentering_frame_is_reacquired`
   but with the flake leaving through an edge *while OK* (partial masks).
-- **Always verify** (the project rules): `pytest -q`; synthetic eval; at least one real clip,
+- **Always verify**: `pytest -q`; synthetic eval; at least one real clip,
   watching the video; report the exact commands and numbers.
 
 ## 13. Glossary
@@ -355,7 +355,7 @@ In `track.run()` (the live window runs the same `FlakeTracker.step` per frame):
 ## 14. Checklists
 
 **Before a measurement session** — `pytest -q`; a 100-frame test run on one recording
-(`--max-frames 100`) to check fps on that machine; exposure locked (the project rules data facts).
+(`--max-frames 100`) to check fps on that machine; exposure locked (see the data facts).
 
 **After every tracking run** — watch `tracked.mp4`; read `summary.json` (fps, counts,
 ranges); jump to every LOW/LOST range in the video.

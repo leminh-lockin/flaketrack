@@ -1,7 +1,7 @@
 """GPU flake tracker: the prompted U-Net applied frame by frame.
 
     python -m flaketrack.learned.track --video V --out runs/x --init-point X Y \
-        [--ckpt runs/learned/v1/best.pt] [--overlay]
+        [--ckpt models/flake_unet_v1.pt] [--overlay]
 
 Per frame:
   1. Scene motion: phase correlation of the whole (downscaled) frame against
@@ -39,7 +39,7 @@ from .appearance import AppearanceLock, same_flake, signature
 from .refine import BoundaryRefiner
 from .render import OUT, gaussian_point
 
-DEFAULT_CKPT = "runs/learned/v1/best.pt"
+DEFAULT_CKPT = "models/flake_unet_v1.pt"
 
 
 class SceneMotion:
